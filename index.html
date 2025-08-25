@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Task Manager</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background-color: #f7f7f7;
+      padding: 20px;
+    }
+    h1 {
+      text-align: center;
+    }
+    form {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      justify-content: center;
+      margin-bottom: 20px;
+    }
+    input, textarea, button {
+      padding: 10px;
+      border-radius: 6px;
+      border: 1px solid #ccc;
+      font-size: 14px;
+    }
+    input[type="datetime-local"] {
+      width: 220px; /* ✅ widened so you can see full time */
+    }
+    button {
+      background-color: #4CAF50;
+      color: white;
+      border: none;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    button:hover {
+      background-color: #45a049;
+    }
+    .task-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr 2fr 0.5fr 0.8fr;
+      gap: 10px;
+      background: white;
+      padding: 12px;
+      margin-bottom: 10px;
+      border-radius: 8px;
+      align-items: center;
+      box-shadow: 0px 2px 5px rgba(0,0,0,0.1);
+    }
+    .task-cell {
+      word-wrap: break-word;
+    }
+    .task-cell button {
+      margin-right: 5px;
+      padding: 6px 10px;
+      border-radius: 6px;
+      font-size: 13px;
+    }
+    .complete-btn {
+      background-color: #007bff;
+    }
+    .complete-btn:hover {
+      background-color: #0069d9;
+    }
+    .delete-btn {
+      background-color: #dc3545;
+    }
+    .delete-btn:hover {
+      background-color: #c82333;
+    }
+  </style>
+</head>
+<body>
+  <h1>Task Manager</h1>
+
+  <form id="taskForm">
+    <input type="text" id="taskName" placeholder="Task Name" required>
+    <input type="datetime-local" id="startTime" required>
+    <input type="datetime-local" id="endTime" required>
+    <textarea id="description" placeholder="Description"></textarea>
+    <button type="submit">Add Task</button>
+  </form>
+
+  <div id="taskList"></div>
+
+  <script>
+    const API_URL = "https://script.google.com/macros/s/AKfycbx-bsEArQD-lQpkreuipzmOrnf_ubIG8qUo8AEF5MELVwjCvKgncri0Q5zIOk-KJWU3/exec"; // <-- paste your Web App URL
+  
+    // Load tasks on start
+    document.addEventListener("DOMContentLoaded", fetchTasks);
+  
+    // If your Add form has different IDs, adjust just these lines:
+    const form = document.getElementById("taskForm");
+    if (form) {
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const task = {
+          action: "addTask",
+          name: document.getElementById("taskName").value,
+          startTime: document.getElementById("startTime").value, // expects "YYYY-MM-DDTHH:MM"
+          endTime: document.getElementById("endTime").value,
+          description: document.getElementById("description").value,
+          isRecurring: !!(document.getElementById("isRecurring") && document.getElementById("isRecurring").checked)
+        };
+        await safePost(task);
+        form.reset();
+        fetchTasks();
+      });
+    }
+  
+    async function fetchTasks() {
+      // You can also call ?action=getTasks, but doGet already returns tasks
+      const res = await fetch(API_URL);
+      const tasks = await res.json();
+      renderTasks(tasks);
+    }
+  
+    // Renders tasks; keep your existing HTML/CSS layout if you prefer.
+    // If you already have a render function, just update the button onclick to call toggleComplete(id, completed).
+    function renderTasks(tasks) {
+      const list = document.getElementById("taskList");
+      if (!list) return;
+  
+      list.innerHTML = "";
+      tasks.forEach(t => {
+        const row = document.createElement("div");
+        row.className = "task-row"; // keep your class; your CSS controls the look
+  
+        const start = formatTime(t.startTime);
+        const end = formatTime(t.endTime);
+        const isDone = t.completed === true || String(t.completed).toUpperCase() === "TRUE";
+  
+        row.innerHTML = `
+          <div class="task-cell">${escape_(t.name)}</div>
+          <div class="task-cell">${start} → ${end}</div>
+          <div class="task-cell">${escape_(t.description || "")}</div>
+          <div class="task-cell">${isDone ? "✅" : "❌"}</div>
+          <div class="task-cell">
+            <button class="complete-btn" data-id="${t.id}" data-completed="${isDone}">${isDone ? "Undo" : "Complete"}</button>
+            <button class="delete-btn" data-id="${t.id}">🗑</button>
+          </div>
+        `;
+        list.appendChild(row);
+      });
+  
+      // wire up buttons AFTER DOM is built
+      document.querySelectorAll(".complete-btn").forEach(btn => {
+        btn.addEventListener("click", async () => {
+          const id = btn.getAttribute("data-id");
+          const current = btn.getAttribute("data-completed") === "true";
+          await toggleComplete(id, current);
+        });
+      });
+  
+      document.querySelectorAll(".delete-btn").forEach(btn => {
+        btn.addEventListener("click", async () => {
+          const id = btn.getAttribute("data-id");
+          await safePost({ action: "deleteTask", id });
+          fetchTasks();
+        });
+      });
+    }
+  
+    async function toggleComplete(id, currentCompleted) {
+      // send explicit desired state (invert)
+      await safePost({ action: "completeTask", id, completed: !currentCompleted });
+      fetchTasks();
+    }
+  
+    // POST helper that avoids CORS preflight (no custom headers)
+    async function safePost(obj) {
+      const res = await fetch(API_URL, {
+        method: "POST",
+        body: JSON.stringify(obj)
+      });
+      // optional: check response JSON
+      try {
+        const j = await res.json();
+        if (j && j.ok === false) throw new Error(j.error || "Request failed");
+      } catch (_) { /* Apps Script may return plain text; ignore */ }
+    }
+  
+    function formatTime(v) {
+      if (!v) return "";
+      const d = new Date(v);
+      if (!isNaN(d)) {
+        return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      }
+      // fallback if stored as plain "HH:MM"
+      if (/^\d{1,2}:\d{2}/.test(String(v))) return v;
+      return "";
+    }
+  
+    function escape_(s) {
+      return String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+  </script>
+  
+</body>
+</html>
